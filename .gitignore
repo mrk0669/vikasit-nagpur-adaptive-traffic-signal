@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+.streamlit/
+.claude/scheduled_tasks.lock
