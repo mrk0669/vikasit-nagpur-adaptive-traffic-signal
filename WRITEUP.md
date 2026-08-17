@@ -38,14 +38,29 @@ Fixed-timer baseline runs on the exact same observation stream in parallel, pure
 
 ## Expected accuracy / performance
 
-Measured directly against our own sample footage (static aerial daylight shot of a real 4-way intersection, `sample_videos/intersection_daytime_60s.mp4`), not just quoted from COCO leaderboards:
+### A real finding that changed our demo video, reported honestly
 
-- **Inference resolution matters more than model size at this camera angle.** At YOLO's default `imgsz=640`, our elevated shot produced **zero** detections — vehicles were too small after downsampling. Raising `imgsz` to 1280 is what makes detection work at all; this is now hardcoded as the default in `detection/lane_detector.py` with a comment explaining why.
-- **Nano actually outperformed the larger `yolov8s` on this footage.** At the same confidence threshold, `yolov8n` (mislabeled) but correctly *located* real vehicles, while `yolov8s` — better calibrated — declined to call the same ambiguous nadir-view shapes anything at all, and returned zero. We kept `yolov8n`: for counting/occupancy, correct localization matters more than the exact class label.
-- **Class labels are unreliable from directly overhead** — pretrained COCO weights have very little nadir/drone training data, so parked cars are frequently labeled "bus." We verified this by drawing the boxes: they sit correctly on real vehicles, just mislabeled. Since the signal-timing engine only consumes total `vehicle_count` (not the class label), this doesn't affect signal decisions — it only means the two-wheeler/four-wheeler/heavy-transport breakdown shown on the dashboard is best-effort, not authoritative. Flagged honestly rather than hidden.
-- Recall (how many of the visibly-present vehicles get detected at all) is noticeably lower than a street-level camera would give — expected for a general-purpose pretrained model on an out-of-distribution viewing angle. A production deployment would fine-tune on an aerial/drone traffic dataset (e.g. VisDrone, UAVDT) rather than rely on pretrained COCO weights alone.
+Our first demo clip, `sample_videos/intersection_daytime_60s.mp4`, is a static, straight-down ("nadir") aerial shot. Early testing showed detections, and we initially concluded the boxes were correctly located but sometimes mislabeled. **Closer investigation — checking box coordinates across many frames seconds apart — showed that conclusion was wrong.** Every "detection" was the exact same static object in the same pixel location, just flickering between different (wrong) class labels frame to frame (bus, train, car, parking meter). No moving vehicle in that footage was ever detected, at any confidence down to 0.05, by any model size we tested:
+
+| Model | imgsz | Real vehicle-class detections found |
+|---|---|---|
+| yolov8n | 1280 | 0 (only the static flickering blob) |
+| yolov8n | 1920 | 0 (same) |
+| yolov8s | 1920 | **0** |
+| yolov8m | 1920 | **0** |
+
+Bigger, better-calibrated models don't find more — they correctly find *nothing*, because there's genuinely nothing in this footage that resembles what COCO-pretrained YOLO was trained to recognize. This is a training-distribution gap (extreme nadir/drone angles are rare in COCO), not something a bigger model or higher resolution can fix.
+
+**The fix: a different camera angle, not a different model.** We switched the primary demo clip to `sample_videos/intersection_busy_street.mp4` — a moderately-elevated, oblique (~30-45°) CCTV-style shot, much closer to COCO's actual training distribution. On this footage, `yolov8n` correctly detects 9-15 real vehicles per frame at varied, genuinely moving positions (verified by checking that box coordinates actually change frame to frame, unlike the nadir clip) — real detection, not a lucky-looking false positive.
+
+### What's still true, and what's now corrected
+
+- **Inference resolution still matters at extreme angles.** At YOLO's default `imgsz=640`, the original nadir shot produced zero detections outright; `imgsz=1280` is still the default in `detection/lane_detector.py`. This lesson holds even though that specific clip is no longer the primary demo.
+- **`yolov8n` is still the model we use** — but not because it "won" against `yolov8s` on the old footage (that earlier conclusion is retracted above). On the new footage, `yolov8n` detects correctly and is the fastest/most CPU-friendly option, which is now the actual reason for keeping it.
+- **Class labels can still be imperfect** on the new footage too (COCO's classes are broad), but detections are now genuinely real, moving vehicles, not a single mislabeled static object.
 - Runs comfortably real-time on a CUDA GPU (confirmed on our own dev hardware); CPU-only will be noticeably slower per frame — budget for a 1–2s decision cycle rather than sub-second on CPU.
 - Speed estimation is a linear pixel→meters calibration (no perspective correction), so absolute speed values carry a real but bounded error (~10–20% depending on camera angle) — reported as approximate speed, used for relative decisions (fast lane vs. slow lane), not as a certified speed-gun reading.
+- **Adaptive vs. fixed-timer, measured end-to-end on the corrected pipeline and video** (not simulated, and not the invalidated old number): running the full clip through YOLOv8n + ByteTrack into the adaptive engine, benchmarked against a fixed-timer baseline on the identical detected traffic — **1.5% reduction in total wait time**, 3 real signal decisions in the window. Reported honestly rather than replaced with a bigger-looking number: this specific 13-second clip shows traffic mostly stopped and queued at a crosswalk, with limited density variation between lanes — the same root cause we found and documented in Part B ("uniform demand gives an adaptive controller nothing to differentiate on"). The pipeline and detection are now genuinely correct; this particular clip just doesn't showcase much density contrast. A longer or more varied real clip would be expected to show a bigger gap, consistent with what Part B measured once given asymmetric ("rush hour") traffic instead of uniform demand.
 
 ## Handling Indian-condition edge cases
 

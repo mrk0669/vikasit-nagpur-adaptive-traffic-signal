@@ -12,7 +12,7 @@ same traffic stream and shows:
 
 Data source is switchable live from the sidebar: synthetic (safe fallback,
 always available) or real video (YOLOv8n + ByteTrack running on
-sample_videos/intersection_daytime_60s.mp4, see detection/lane_detector.py).
+sample_videos/intersection_busy_street.mp4, see detection/lane_detector.py).
 
 Run with:
     streamlit run dashboard.py
@@ -41,10 +41,15 @@ def _build_source(mode: str):
         # imported lazily so the simulated-data path never depends on
         # ultralytics/opencv being installed -- keeps the safe fallback safe
         from detection.lane_detector import LiveLaneSource
-        from detection.video_configs import INTERSECTION_DAYTIME_60S
+        from detection.video_configs import BUSY_STREET_NYC
+        # intersection_busy_street.mp4, not intersection_daytime_60s.mp4:
+        # the straight-down aerial clip turned out to be undetectable by any
+        # COCO-pretrained YOLO variant (see WRITEUP.md) -- this oblique
+        # CCTV-angle clip is what actually detects real moving traffic.
         return LiveLaneSource(
-            "sample_videos/intersection_daytime_60s.mp4",
-            lane_polygons=INTERSECTION_DAYTIME_60S,
+            "sample_videos/intersection_busy_street.mp4",
+            lane_polygons=BUSY_STREET_NYC,
+            conf_threshold=0.25,
         )
     return SyntheticTrafficSource(LANE_IDS)
 
@@ -86,7 +91,7 @@ if chosen_source != st.session_state.data_source_mode:
     st.rerun()
 
 if st.session_state.data_source_mode == REAL_VIDEO:
-    st.sidebar.caption("Running real YOLOv8n + ByteTrack detection on sample_videos/intersection_daytime_60s.mp4.")
+    st.sidebar.caption("Running real YOLOv8n + ByteTrack detection on sample_videos/intersection_busy_street.mp4.")
 else:
     st.sidebar.caption("Synthetic data — switch to real video above once you want to demo actual detection.")
 
@@ -140,6 +145,14 @@ if manual_tick or play:
 
 st.title("🚦 Adaptive Traffic Signal — Live Dashboard")
 st.caption(f"Simulated time elapsed: {st.session_state.now:.0f}s")
+
+if st.session_state.data_source_mode == REAL_VIDEO and getattr(source, "last_annotated_frame", None) is not None:
+    st.subheader("📹 Live detection feed")
+    st.caption("The actual video frame the numbers below came from — lane ROIs outlined, "
+               "every detected vehicle boxed and labeled, gray boxes are detections outside all 4 lanes.")
+    # OpenCV frames are BGR; Streamlit/browsers expect RGB, so flip the channel order for display
+    st.image(source.last_annotated_frame[:, :, ::-1], use_container_width=True)
+    st.divider()
 
 lane_cols = st.columns(4)
 flags = engine.congestion_flags()

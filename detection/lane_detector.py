@@ -117,6 +117,53 @@ def _point_in_lane(x: float, y: float, lane_polygons: Dict[int, List[Tuple[int, 
     return None
 
 
+# BGR (OpenCV's native color order, not RGB) -- one distinct color per lane ROI
+_LANE_COLORS_BGR = {
+    1: (255, 120, 0),    # blue
+    2: (0, 210, 255),    # yellow
+    3: (255, 0, 220),    # magenta
+    4: (0, 200, 0),      # green
+}
+_UNCOUNTED_BOX_COLOR = (140, 140, 140)  # gray -- detected, but outside every lane ROI
+_EMERGENCY_COLOR = (0, 0, 255)          # red
+
+
+def _draw_annotations(
+    frame: "np.ndarray",
+    lane_polygons: Dict[int, List[Tuple[int, int]]],
+    boxes: List[Tuple[float, float, float, float, Optional[int], Optional[str]]],
+    emergency_lane: Optional[int],
+) -> "np.ndarray":
+    """Draws the 4 lane ROI outlines and every detection box onto a COPY of
+    the frame -- this is the actual visual proof of what the pipeline is
+    doing, not just the numbers it produces. Never mutates the input frame
+    (OpenCV reuses frame buffers internally; drawing on the original could
+    corrupt what the next read() call hands back)."""
+    annotated = frame.copy()
+
+    # lane ROI outlines + labels, drawn first so detection boxes sit on top
+    for lane_id, polygon in lane_polygons.items():
+        color = _EMERGENCY_COLOR if lane_id == emergency_lane else _LANE_COLORS_BGR.get(lane_id, (200, 200, 200))
+        pts = np.array(polygon, dtype=np.int32).reshape((-1, 1, 2))
+        thickness = 4 if lane_id == emergency_lane else 2
+        cv2.polylines(annotated, [pts], isClosed=True, color=color, thickness=thickness)
+        label_pt = polygon[0]
+        label = f"Lane {lane_id}" + (" - EMERGENCY" if lane_id == emergency_lane else "")
+        cv2.putText(annotated, label, (label_pt[0] + 6, label_pt[1] + 22),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2, cv2.LINE_AA)
+
+    # every detection box, colored by which lane it counted toward (or gray if none)
+    for x1, y1, x2, y2, lane_id, cls_name in boxes:
+        color = _LANE_COLORS_BGR.get(lane_id, _UNCOUNTED_BOX_COLOR) if lane_id else _UNCOUNTED_BOX_COLOR
+        p1, p2 = (int(x1), int(y1)), (int(x2), int(y2))
+        cv2.rectangle(annotated, p1, p2, color, 2)
+        label = cls_name or "?"
+        cv2.putText(annotated, label, (p1[0], max(0, p1[1] - 6)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
+
+    return annotated
+
+
 class LiveLaneSource:
     """Drop-in replacement for SyntheticTrafficSource (traffic_core/simulator.py)
     backed by a real video file or webcam index, using YOLOv8 + ByteTrack.
@@ -156,6 +203,10 @@ class LiveLaneSource:
         self._last_position: Dict[int, Tuple[float, float, float]] = {}
         self.t = 0.0
         self._emergency_lane: Optional[int] = None
+        # last processed frame, with lane ROIs + detection boxes drawn on it (BGR,
+        # OpenCV's native order) -- this is what lets the dashboard actually SHOW
+        # the video being detected, not just the numbers that come out of it.
+        self.last_annotated_frame = None
 
     def trigger_emergency(self, lane_id: int) -> None:
         self._emergency_lane = lane_id
@@ -177,6 +228,8 @@ class LiveLaneSource:
         speed_samples: Dict[int, List[float]] = {lid: [] for lid in self.lane_polygons}
         last_frame_lane_counts: Dict[int, int] = {lid: 0 for lid in self.lane_polygons}
         last_frame_class_counts: Dict[int, Dict[str, int]] = {lid: {} for lid in self.lane_polygons}
+        last_raw_frame = None
+        last_frame_boxes: List[Tuple[float, float, float, float, Optional[int], Optional[str]]] = []
 
         for _ in range(frames_to_read):
             ok, frame = self.cap.read()
@@ -205,6 +258,7 @@ class LiveLaneSource:
 
             frame_lane_counts = {lid: 0 for lid in self.lane_polygons}
             frame_class_counts: Dict[int, Dict[str, int]] = {lid: defaultdict(int) for lid in self.lane_polygons}
+            frame_boxes: List[Tuple[float, float, float, float, Optional[int], Optional[str]]] = []
 
             if results.boxes is not None and results.boxes.id is not None:
                 boxes = results.boxes.xyxy.cpu().numpy()
@@ -214,10 +268,15 @@ class LiveLaneSource:
                 for (x1, y1, x2, y2), track_id, cls_id in zip(boxes, track_ids, cls_ids):
                     cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0  # detection center point
                     lane_id = _point_in_lane(cx, cy, self.lane_polygons)
-                    if lane_id is None:
-                        continue  # vehicle detected but not inside any lane ROI
-
                     cls_name = VEHICLE_CLASS_IDS.get(int(cls_id))
+                    # keep every detection for drawing (even ones outside all lane
+                    # ROIs) so the frame shows the whole truth of what YOLO found,
+                    # not just what got counted
+                    frame_boxes.append((float(x1), float(y1), float(x2), float(y2), lane_id, cls_name))
+
+                    if lane_id is None:
+                        continue  # vehicle detected but not inside any lane ROI -- not counted
+
                     if cls_name:
                         frame_class_counts[lane_id][cls_name] += 1
                     frame_lane_counts[lane_id] += 1
@@ -237,9 +296,11 @@ class LiveLaneSource:
                     self._last_position[int(track_id)] = (cx, cy, self.t)
 
             # overwrite (not accumulate) every frame -- we only want the LAST
-            # frame's snapshot for counts, kept consistent with each other
+            # frame's snapshot for counts/drawing, kept consistent with each other
             last_frame_lane_counts = frame_lane_counts
             last_frame_class_counts = {lid: dict(counts) for lid, counts in frame_class_counts.items()}
+            last_raw_frame = frame
+            last_frame_boxes = frame_boxes
 
         observations = []
         for lane_id in self.lane_polygons:
@@ -253,6 +314,11 @@ class LiveLaneSource:
                 emergency_present=(lane_id == self._emergency_lane),
                 timestamp=round(self.t, 1),
             ))
+
+        if last_raw_frame is not None:
+            self.last_annotated_frame = _draw_annotations(
+                last_raw_frame, self.lane_polygons, last_frame_boxes, self._emergency_lane
+            )
         return observations
 
     def release(self) -> None:

@@ -1,6 +1,15 @@
-# Dashboard + signal-logic (this part)
+# Dashboard + signal-logic (Part A)
 streamlit>=1.35
 
-# CV pipeline (Sanket's part — needed once detection/tracking is wired in)
+# CV pipeline (Part A — vehicle detection/tracking)
 ultralytics>=8.2
 opencv-python>=4.9
+
+# City-wide simulation + RL (Part B)
+gymnasium>=0.29
+stable-baselines3>=2.3
+torch>=2.0
+plotly>=5.20
+matplotlib>=3.8
+networkx>=3.2
+osmnx>=2.0        # optional — only needed for real (non-synthetic) city maps

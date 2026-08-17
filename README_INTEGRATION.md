@@ -66,7 +66,8 @@ zero changes.
 
 ## Sample videos to test with
 
-- `sample_videos/intersection_daytime_60s.mp4` — **use this one for the real demo.** Static aerial daylight shot of a genuine 4-way signalized intersection, 60s, 1280x720, free-licensed (Mixkit Free License). Matching lane ROI polygons are already worked out in `detection/video_configs.py` (`INTERSECTION_DAYTIME_60S`) — don't re-eyeball coordinates, import that dict.
+- `sample_videos/intersection_busy_street.mp4` — **use this one for the real demo, this is the recommended default now.** Moderately-elevated, oblique (~30-45°) CCTV-style shot, 1280x720, 30fps, ~13s (loops automatically), free-licensed (Mixkit Free License). Matching lane ROI polygons are in `detection/video_configs.py` (`BUSY_STREET_NYC`) — don't re-eyeball coordinates, import that dict. `dashboard.py`'s real-video mode already uses this by default.
+- We previously tried a straight-down aerial shot (`intersection_daytime_60s.mp4`) and confirmed (see `WRITEUP.md`) it's undetectable by every COCO-pretrained YOLO variant tested (n/s/m, up to imgsz=1920) — every earlier "detection" on it turned out to be one static object flickering between wrong labels, not real vehicles. It's been removed from `sample_videos/` since it's not usable for anything; the finding itself is preserved in `WRITEUP.md`.
 - `sample_videos/intersection_sample.mp4` — night, 6s, fast traffic. Code smoke-test clip only (personal-use license) — good for a quick "does the pipeline run at all" check, not for the pitch.
 
 Run the standalone detector against the real demo clip once `ultralytics` is installed:
@@ -74,11 +75,12 @@ Run the standalone detector against the real demo clip once `ultralytics` is ins
 ```bash
 python - <<'PY'
 from detection.lane_detector import LiveLaneSource
-from detection.video_configs import INTERSECTION_DAYTIME_60S
+from detection.video_configs import BUSY_STREET_NYC
 
 source = LiveLaneSource(
-    "sample_videos/intersection_daytime_60s.mp4",
-    lane_polygons=INTERSECTION_DAYTIME_60S,
+    "sample_videos/intersection_busy_street.mp4",
+    lane_polygons=BUSY_STREET_NYC,
+    conf_threshold=0.25,
 )
 for _ in range(10):
     for obs in source.step(dt=1.0):

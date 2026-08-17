@@ -25,3 +25,31 @@ INTERSECTION_DAYTIME_60S = {
 # final demo (see README_INTEGRATION.md / WRITEUP.md for why). Uses the
 # generic DEFAULT_LANE_POLYGONS from lane_detector.py as-is since it's a
 # similar 1280x720 "+"-shaped layout.
+
+# sample_videos/intersection_busy_street.mp4
+# THE CURRENT RECOMMENDED DEMO VIDEO -- read why in WRITEUP.md's "Expected
+# accuracy / performance" section, but the short version: intersection_daytime_60s.mp4
+# is shot from a straight-down "nadir" drone angle, and empirically, NO
+# COCO-pretrained YOLO variant (nano through medium, tested up to imgsz=1920)
+# detects real moving traffic in it at all -- every "detection" turned out to
+# be the same static object flickering between wrong class labels frame after
+# frame, confirmed by checking box coordinates were identical across frames
+# seconds apart. This clip is a moderately-elevated, oblique (~30-45 degree)
+# CCTV-style angle instead -- much closer to what these models actually saw
+# in COCO's training data -- and detects real, moving, varied-position
+# vehicles correctly. 1280x720, 30fps, ~13s (loops automatically).
+#
+# One honest note: this is one wide multi-lane road with traffic queued at a
+# crosswalk (Manhattan, per the "W 42 St" sign visible in-frame), not a
+# classic 4-way perpendicular intersection like intersection_daytime_60s.mp4
+# was. The 4 "lanes" here are 4 monitored zones across that road's width,
+# not 4 cardinal approach directions -- a fair, working stand-in for the demo
+# since the signal-timing logic only ever consumes per-region vehicle
+# density, and doesn't care whether that region represents a literal
+# compass-direction approach.
+BUSY_STREET_NYC = {
+    1: [(430, 0), (680, 0), (680, 340), (430, 340)],
+    2: [(680, 0), (900, 0), (900, 340), (680, 340)],
+    3: [(900, 0), (1090, 0), (1090, 340), (900, 340)],
+    4: [(1090, 0), (1280, 0), (1280, 340), (1090, 340)],
+}

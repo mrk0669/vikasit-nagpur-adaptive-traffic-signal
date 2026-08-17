@@ -2,3 +2,11 @@ __pycache__/
 *.pyc
 .streamlit/
 .claude/scheduled_tasks.lock
+cache/
+
+# unused model-size comparison weights (yolov8n.pt is the one actually used
+# and IS tracked -- these two were only for the A/B model-size test, both
+# regenerable via `pip install ultralytics` auto-download, no need to carry
+# 72MB of unused weights in the repo)
+yolov8s.pt
+yolov8m.pt
